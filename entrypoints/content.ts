@@ -15,18 +15,76 @@ const STYLE_ID = 'immersive-translate-style';
 const BLOCK_CLASS = 'immersive-translate-block';
 const BLOCK_LOADING_CLASS = 'immersive-translate-loading';
 const BLOCK_ERROR_CLASS = 'immersive-translate-error';
-const PARAGRAPH_SELECTOR =
-  '#mw-content-text .mw-parser-output > p, main#content article p, article p';
+const CONTENT_SELECTOR = [
+  '#mw-content-text .mw-parser-output > p',
+  '#mw-content-text .mw-parser-output > h1',
+  '#mw-content-text .mw-parser-output > h2',
+  '#mw-content-text .mw-parser-output > h3',
+  '#mw-content-text .mw-parser-output > h4',
+  '#mw-content-text .mw-parser-output > ul li',
+  '#mw-content-text .mw-parser-output > ol li',
+  'main#content article p',
+  'main#content article h1',
+  'main#content article h2',
+  'main#content article h3',
+  'main#content article h4',
+  'main#content article li',
+  'article p',
+  'article h1',
+  'article h2',
+  'article h3',
+  'article h4',
+  'article li',
+].join(', ');
+const EXCLUDED_CONTAINER_SELECTOR = [
+  '.ambox',
+  '.gallery',
+  '.hatnote',
+  '.infobox',
+  '.metadata',
+  '.mw-authority-control',
+  '.mw-empty-elt',
+  '.mw-references-wrap',
+  '.navbox',
+  '.reference',
+  '.references',
+  '.reflist',
+  '.sidebar',
+  '.thumb',
+  '.toc',
+  '.vertical-navbox',
+  'figure',
+  'table',
+].join(', ');
+const TEXT_STRIP_SELECTOR = [
+  '.mw-editsection',
+  '.mw-cite-backlink',
+  '.reference',
+  'script',
+  'style',
+  'sup',
+].join(', ');
 const CJK_CHARACTER_REGEX =
   /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/g;
+const LETTER_CHARACTER_REGEX = /\p{L}/u;
 const MIN_PARAGRAPH_LENGTH = 24;
-const MIN_WORD_COUNT = 5;
-const MIN_CJK_CHARACTER_COUNT = 12;
+const MIN_PARAGRAPH_WORD_COUNT = 5;
+const MIN_PARAGRAPH_CJK_CHARACTER_COUNT = 12;
+const MIN_SHORT_BLOCK_LENGTH = 4;
+const MIN_SHORT_BLOCK_WORD_COUNT = 1;
+const MIN_SHORT_BLOCK_CJK_CHARACTER_COUNT = 2;
 const MAX_CONCURRENT_REQUESTS = 3;
 
-interface ParagraphRecord {
+type ContentKind = 'paragraph' | 'heading' | 'list-item';
+type SupportedContentElement =
+  | HTMLHeadingElement
+  | HTMLLIElement
+  | HTMLParagraphElement;
+
+interface ContentRecord {
   id: string;
-  element: HTMLParagraphElement;
+  kind: ContentKind;
+  element: SupportedContentElement;
   text: string;
   index: number;
 }
@@ -46,11 +104,11 @@ export default defineContentScript({
 
 class WikipediaParagraphTranslator {
   private settings: ExtensionSettings | null = null;
-  private paragraphs: ParagraphRecord[] = [];
-  private paragraphByElement = new WeakMap<Element, ParagraphRecord>();
+  private records: ContentRecord[] = [];
+  private recordByElement = new WeakMap<Element, ContentRecord>();
   private renderedBlocks = new Map<string, HTMLDivElement>();
   private glossary = new Map<string, string>();
-  private queue: ParagraphRecord[] = [];
+  private queue: ContentRecord[] = [];
   private queuedIds = new Set<string>();
   private translatedIds = new Set<string>();
   private inFlightIds = new Set<string>();
@@ -89,9 +147,9 @@ class WikipediaParagraphTranslator {
     this.glossary.clear();
     this.disconnectObserver();
     this.removeBlocks();
-    this.collectParagraphs();
-    this.log('Collected candidate paragraphs.', {
-      count: this.paragraphs.length,
+    this.collectRecords();
+    this.log('Collected candidate content blocks.', {
+      count: this.records.length,
       reason: this.getReadinessReason(),
     });
 
@@ -102,9 +160,9 @@ class WikipediaParagraphTranslator {
       return;
     }
 
-    this.pageSample = this.paragraphs
+    this.pageSample = this.records
       .slice(0, 6)
-      .map((paragraph) => paragraph.text)
+      .map((record) => record.text)
       .join('\n\n')
       .slice(0, 4000);
 
@@ -115,7 +173,7 @@ class WikipediaParagraphTranslator {
             continue;
           }
 
-          const record = this.paragraphByElement.get(entry.target);
+          const record = this.recordByElement.get(entry.target);
           if (!record) {
             continue;
           }
@@ -128,12 +186,12 @@ class WikipediaParagraphTranslator {
       },
     );
 
-    for (const paragraph of this.paragraphs) {
-      this.observer.observe(paragraph.element);
+    for (const record of this.records) {
+      this.observer.observe(record.element);
     }
 
-    for (const paragraph of this.paragraphs.slice(0, 4)) {
-      this.enqueue(paragraph, true);
+    for (const record of this.records.slice(0, 4)) {
+      this.enqueue(record, true);
     }
   }
 
@@ -146,8 +204,8 @@ class WikipediaParagraphTranslator {
       return 'Extension disabled or current page is not an approved Wikipedia article.';
     }
 
-    if (this.paragraphs.length === 0) {
-      return 'No readable paragraphs matched the current selector.';
+    if (this.records.length === 0) {
+      return 'No readable content blocks matched the current selector.';
     }
 
     return this.settings.llm.apiKey
@@ -155,49 +213,114 @@ class WikipediaParagraphTranslator {
       : 'LLM translation requires an LLM API key.';
   }
 
-  private collectParagraphs(): void {
-    const paragraphElements = Array.from(
-      new Set(document.querySelectorAll<HTMLParagraphElement>(PARAGRAPH_SELECTOR)),
+  private collectRecords(): void {
+    const contentElements = Array.from(
+      new Set(document.querySelectorAll<HTMLElement>(CONTENT_SELECTOR)),
+    ).filter(
+      (element): element is SupportedContentElement =>
+        this.isSupportedContentElement(element) &&
+        !this.isExcludedElement(element),
     );
 
-    const normalizedParagraphs = paragraphElements
+    const normalizedRecords = contentElements
       .map((element) => {
-        const text = normalizeWhitespace(element.textContent ?? '');
+        const kind = this.getContentKind(element);
+        const text = this.extractText(element, kind);
         return {
           element,
+          kind,
           text,
         };
       })
-      .filter((paragraph) => this.shouldTranslate(paragraph.text));
+      .filter((record) => this.shouldTranslate(record.text, record.kind));
 
-    this.paragraphs = normalizedParagraphs.map((paragraph, index) => ({
-      id: `paragraph-${index}`,
-      element: paragraph.element,
-      text: paragraph.text,
+    this.records = normalizedRecords.map((record, index) => ({
+      id: `${record.kind}-${index}`,
+      kind: record.kind,
+      element: record.element,
+      text: record.text,
       index,
     }));
 
-    this.paragraphByElement = new WeakMap(
-      this.paragraphs.map((paragraph) => [paragraph.element, paragraph] as const),
+    this.recordByElement = new WeakMap(
+      this.records.map((record) => [record.element, record] as const),
     );
   }
 
-  private shouldTranslate(text: string): boolean {
-    if (text.length < MIN_PARAGRAPH_LENGTH) {
+  private isSupportedContentElement(
+    element: HTMLElement,
+  ): element is SupportedContentElement {
+    return (
+      element instanceof HTMLParagraphElement ||
+      element instanceof HTMLLIElement ||
+      this.isHeadingElement(element)
+    );
+  }
+
+  private isHeadingElement(element: Element): element is HTMLHeadingElement {
+    return /^H[1-6]$/.test(element.tagName);
+  }
+
+  private getContentKind(element: SupportedContentElement): ContentKind {
+    if (element instanceof HTMLParagraphElement) {
+      return 'paragraph';
+    }
+
+    if (element instanceof HTMLLIElement) {
+      return 'list-item';
+    }
+
+    return 'heading';
+  }
+
+  private isExcludedElement(element: SupportedContentElement): boolean {
+    return Boolean(element.closest(EXCLUDED_CONTAINER_SELECTOR));
+  }
+
+  private extractText(
+    element: SupportedContentElement,
+    kind: ContentKind,
+  ): string {
+    const clone = element.cloneNode(true) as HTMLElement;
+    for (const removable of clone.querySelectorAll(TEXT_STRIP_SELECTOR)) {
+      removable.remove();
+    }
+
+    if (kind === 'list-item') {
+      for (const nestedList of clone.querySelectorAll('ul, ol, dl')) {
+        nestedList.remove();
+      }
+    }
+
+    return normalizeWhitespace(clone.textContent ?? '');
+  }
+
+  private shouldTranslate(text: string, kind: ContentKind): boolean {
+    const minLength =
+      kind === 'paragraph' ? MIN_PARAGRAPH_LENGTH : MIN_SHORT_BLOCK_LENGTH;
+    if (text.length < minLength || !LETTER_CHARACTER_REGEX.test(text)) {
       return false;
     }
 
     const words = text.split(/\s+/).filter(Boolean);
-    if (words.length >= MIN_WORD_COUNT) {
+    const minWordCount =
+      kind === 'paragraph'
+        ? MIN_PARAGRAPH_WORD_COUNT
+        : MIN_SHORT_BLOCK_WORD_COUNT;
+    if (words.length >= minWordCount) {
       return true;
     }
 
-    // Japanese, Chinese, and Korean paragraphs often have little or no whitespace.
+    // Japanese, Chinese, and Korean content often has little or no whitespace.
     const cjkCharacters = text.match(CJK_CHARACTER_REGEX)?.length ?? 0;
-    return cjkCharacters >= MIN_CJK_CHARACTER_COUNT;
+    const minCjkCharacterCount =
+      kind === 'paragraph'
+        ? MIN_PARAGRAPH_CJK_CHARACTER_COUNT
+        : MIN_SHORT_BLOCK_CJK_CHARACTER_COUNT;
+    return cjkCharacters >= minCjkCharacterCount;
   }
 
-  private enqueue(record: ParagraphRecord, highPriority = false): void {
+  private enqueue(record: ContentRecord, highPriority = false): void {
     if (
       this.translatedIds.has(record.id) ||
       this.queuedIds.has(record.id) ||
@@ -234,12 +357,13 @@ class WikipediaParagraphTranslator {
   }
 
   private async translateRecord(
-    record: ParagraphRecord,
+    record: ContentRecord,
     runId: number,
   ): Promise<void> {
     try {
-      this.log('Sending paragraph for translation.', {
-        paragraphId: record.id,
+      this.log('Sending content block for translation.', {
+        recordId: record.id,
+        kind: record.kind,
         preview: limitText(record.text, 120),
       });
 
@@ -268,7 +392,7 @@ class WikipediaParagraphTranslator {
 
       if (!result?.ok) {
         this.log('Translation failed.', {
-          paragraphId: record.id,
+          recordId: record.id,
           error: result?.error ?? 'Translation failed.',
         });
         this.renderError(record, result?.error ?? 'Translation failed.');
@@ -277,7 +401,8 @@ class WikipediaParagraphTranslator {
 
       if (result.skipped || !result.translation) {
         this.log('Translation skipped.', {
-          paragraphId: record.id,
+          recordId: record.id,
+          kind: record.kind,
           detectedLanguage: result.detectedLanguage,
           targetLanguage: this.settings?.targetLanguage ?? 'en',
         });
@@ -288,7 +413,8 @@ class WikipediaParagraphTranslator {
 
       this.mergeGlossary(result.glossaryUpdates);
       this.log('Translation rendered.', {
-        paragraphId: record.id,
+        recordId: record.id,
+        kind: record.kind,
         provider: result.provider ?? 'llm',
       });
       this.renderTranslation(record, result.translation, result.provider ?? 'llm');
@@ -298,7 +424,7 @@ class WikipediaParagraphTranslator {
         debugError(
           this.settings?.debug,
           'content',
-          `Unexpected error while translating ${record.id}.`,
+          `Unexpected error while translating ${record.id} (${record.kind}).`,
           error,
         );
         this.renderError(
@@ -313,11 +439,11 @@ class WikipediaParagraphTranslator {
   }
 
   private getContext(index: number): string {
-    const paragraph = this.paragraphs[index];
-    return paragraph?.text ?? '';
+    const record = this.records[index];
+    return record?.text ?? '';
   }
 
-  private selectGlossary(record: ParagraphRecord): GlossaryEntry[] {
+  private selectGlossary(record: ContentRecord): GlossaryEntry[] {
     const searchWindow = [
       this.getContext(record.index - 1),
       record.text,
@@ -340,7 +466,7 @@ class WikipediaParagraphTranslator {
     }
   }
 
-  private ensureBlock(record: ParagraphRecord, text: string): HTMLDivElement {
+  private ensureBlock(record: ContentRecord, text: string): HTMLDivElement {
     const existing = this.renderedBlocks.get(record.id);
     if (existing) {
       existing.textContent = text;
@@ -352,13 +478,31 @@ class WikipediaParagraphTranslator {
     const block = document.createElement('div');
     block.className = `${BLOCK_CLASS} ${BLOCK_LOADING_CLASS}`;
     block.textContent = text;
-    record.element.insertAdjacentElement('afterend', block);
+    block.dataset.kind = record.kind;
+    this.insertBlock(record, block);
     this.renderedBlocks.set(record.id, block);
     return block;
   }
 
+  private insertBlock(record: ContentRecord, block: HTMLDivElement): void {
+    if (record.kind !== 'list-item') {
+      record.element.insertAdjacentElement('afterend', block);
+      return;
+    }
+
+    const nestedList = record.element.querySelector(
+      ':scope > ul, :scope > ol, :scope > dl',
+    );
+    if (nestedList) {
+      record.element.insertBefore(block, nestedList);
+      return;
+    }
+
+    record.element.append(block);
+  }
+
   private renderTranslation(
-    record: ParagraphRecord,
+    record: ContentRecord,
     translation: string,
     provider: 'llm',
   ): void {
@@ -368,7 +512,7 @@ class WikipediaParagraphTranslator {
     block.dataset.provider = provider;
   }
 
-  private renderError(record: ParagraphRecord, error: string): void {
+  private renderError(record: ContentRecord, error: string): void {
     const block = this.ensureBlock(record, error);
     block.textContent = error;
     block.classList.remove(BLOCK_LOADING_CLASS);
