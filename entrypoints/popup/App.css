@@ -3,97 +3,264 @@
 }
 
 .app-shell {
-  width: 360px;
+  position: relative;
+  width: 380px;
   min-height: 100vh;
-  padding: 18px;
+  padding: 20px 18px 18px;
   box-sizing: border-box;
+  overflow: hidden;
 }
 
-.hero {
-  padding: 18px;
-  border-radius: 20px;
-  background:
-    radial-gradient(circle at top left, rgba(255, 246, 211, 0.9), transparent 45%),
-    linear-gradient(135deg, #173763, #2d5f8c 58%, #8fb3d9);
-  color: #f8fbff;
-  box-shadow: 0 18px 45px rgba(19, 46, 86, 0.28);
+.app-shell::before,
+.app-shell::after {
+  content: '';
+  position: absolute;
+  border-radius: 999px;
+  pointer-events: none;
+  filter: blur(14px);
+  opacity: 0.85;
 }
 
-.eyebrow {
-  margin: 0 0 6px;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(248, 251, 255, 0.7);
+.app-shell::before {
+  top: -34px;
+  right: -26px;
+  width: 124px;
+  height: 124px;
+  background: radial-gradient(circle, rgba(93, 151, 227, 0.34), transparent 68%);
 }
 
-.hero h1 {
+.app-shell::after {
+  bottom: 72px;
+  left: -46px;
+  width: 160px;
+  height: 160px;
+  background: radial-gradient(circle, rgba(245, 199, 109, 0.24), transparent 70%);
+}
+
+.app-header {
+  position: relative;
+  z-index: 1;
+  padding: 4px 4px 2px;
+}
+
+.app-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.app-title-copy {
+  min-width: 0;
+}
+
+.app-header h1 {
   margin: 0;
-  font-size: 1.7rem;
-  line-height: 1.05;
+  font-size: 1.72rem;
+  line-height: 0.98;
+  letter-spacing: -0.045em;
+  color: #16345f;
 }
 
-.hero-copy {
-  margin: 12px 0 0;
-  font-size: 0.94rem;
-  color: rgba(248, 251, 255, 0.9);
+.app-header p {
+  margin: 11px 0 0;
+  color: #4c6182;
+  font-size: 0.9rem;
+  line-height: 1.55;
 }
 
 .panel {
+  position: relative;
+  z-index: 1;
   margin-top: 14px;
-  padding: 16px;
+  padding: 18px;
   border: 1px solid rgba(23, 55, 99, 0.1);
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.86);
-  box-shadow: 0 12px 28px rgba(33, 50, 89, 0.08);
-  backdrop-filter: blur(12px);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.8);
+  box-shadow: 0 18px 40px rgba(31, 56, 92, 0.1);
+  backdrop-filter: blur(14px);
 }
 
+.panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.52), transparent 34%);
+  pointer-events: none;
+}
+
+.panel > * {
+  position: relative;
+  z-index: 1;
+}
+
+.panel--primary {
+  background:
+    radial-gradient(circle at top right, rgba(151, 188, 234, 0.25), transparent 34%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(246, 249, 255, 0.86));
+}
+
+.panel-head {
+  margin-bottom: 14px;
+}
+
+.panel-head h2,
 .panel h2 {
-  margin: 0 0 14px;
+  margin: 0;
   font-size: 1rem;
+  letter-spacing: -0.02em;
   color: #173763;
 }
 
-.panel.compact {
-  padding-bottom: 18px;
+.panel-head p {
+  margin: 6px 0 0;
+  color: #61718b;
+  font-size: 0.79rem;
+  line-height: 1.45;
 }
 
-.toggle-row {
+.setting-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  font-weight: 600;
+  gap: 16px;
+  padding: 16px 18px;
+  border: 1px solid rgba(40, 73, 118, 0.08);
+  border-radius: 22px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(243, 248, 255, 0.92));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 10px 28px rgba(41, 68, 109, 0.08);
+  cursor: pointer;
+}
+
+.setting-copy {
+  min-width: 0;
+}
+
+.setting-title {
+  display: block;
   color: #173763;
+  font-size: 1.03rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.setting-copy small {
+  display: block;
+  margin-top: 5px;
+  color: #61718b;
+  font-size: 0.79rem;
+  line-height: 1.5;
+}
+
+.switch {
+  position: relative;
+  width: 58px;
+  height: 36px;
+  flex-shrink: 0;
+}
+
+.switch-input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.switch-track {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #d8e0ed, #c6d2e1);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.9),
+    inset 0 -1px 2px rgba(52, 76, 114, 0.14);
+  transition:
+    background 220ms ease,
+    box-shadow 220ms ease,
+    transform 220ms ease;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #ffffff, #edf3fb);
+  box-shadow:
+    0 7px 16px rgba(49, 74, 110, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.switch-input:checked + .switch-track {
+  background: linear-gradient(180deg, #72d08a, #3ea95d);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.38),
+    inset 0 -1px 2px rgba(17, 74, 33, 0.22);
+}
+
+.switch-input:checked + .switch-track .switch-thumb {
+  transform: translateX(22px);
+}
+
+.switch-input:focus-visible + .switch-track {
+  box-shadow:
+    0 0 0 4px rgba(93, 143, 224, 0.2),
+    inset 0 1px 1px rgba(255, 255, 255, 0.9),
+    inset 0 -1px 2px rgba(52, 76, 114, 0.14);
 }
 
 .field {
   display: block;
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .field span {
   display: block;
-  margin-bottom: 7px;
-  font-size: 0.88rem;
-  font-weight: 600;
+  margin-bottom: 8px;
   color: #1f3555;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .field small {
   display: block;
-  margin-top: 7px;
+  margin-top: 8px;
   color: #61718b;
   font-size: 0.76rem;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
-.site-note,
-.status {
-  margin: 0 0 12px;
-  color: #334966;
-  font-size: 0.86rem;
-  line-height: 1.5;
+.app-status {
+  position: relative;
+  z-index: 1;
+  margin: 16px 6px 2px;
+  font-size: 1.02rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.35;
+}
+
+.app-status--ready {
+  color: #1f8b4c;
+}
+
+.app-status--pending {
+  color: #2f5fa8;
+}
+
+.app-status--warning {
+  color: #b06d11;
 }

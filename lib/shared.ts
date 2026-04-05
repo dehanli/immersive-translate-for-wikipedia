@@ -8,9 +8,7 @@ export interface LlmSettings {
 
 export interface ExtensionSettings {
   enabled: boolean;
-  debug: boolean;
   targetLanguage: string;
-  googleApiKey: string;
   llm: LlmSettings;
 }
 
@@ -22,10 +20,9 @@ export interface GlossaryEntry {
 export interface TranslateParagraphMessage {
   type: 'translate-paragraph';
   payload: {
-    pageKey: string;
     pageTitle: string;
     pageUrl: string;
-    sampleText: string;
+    sourceLanguageHint: string;
     paragraphText: string;
     contextBefore: string;
     contextAfter: string;
@@ -34,23 +31,30 @@ export interface TranslateParagraphMessage {
   };
 }
 
+export interface GetTranslationReadinessMessage {
+  type: 'get-translation-readiness';
+}
+
 export interface TranslateParagraphResult {
   ok: boolean;
   translation?: string;
   provider?: TranslationProvider;
-  detectedLanguage?: string;
+  label?: string;
   glossaryUpdates: GlossaryEntry[];
-  skipped?: boolean;
   error?: string;
 }
 
+export interface TranslationReadinessResult {
+  ready: boolean;
+  reason?: string;
+}
+
 const SETTINGS_KEY = 'settings';
+export const SETTINGS_REVISION_KEY = 'settingsRevision';
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   enabled: true,
-  debug: false,
   targetLanguage: 'en',
-  googleApiKey: '',
   llm: {
     baseUrl: 'https://api.openai.com/v1',
     apiKey: '',
@@ -71,16 +75,20 @@ export async function saveSettings(settings: ExtensionSettings): Promise<void> {
   });
 }
 
+export async function touchSettingsRevision(): Promise<void> {
+  await browser.storage.local.set({
+    [SETTINGS_REVISION_KEY]: Date.now(),
+  });
+}
+
 export function mergeSettings(
   partial: Partial<ExtensionSettings> | undefined,
 ): ExtensionSettings {
   return {
     enabled: partial?.enabled ?? DEFAULT_SETTINGS.enabled,
-    debug: partial?.debug ?? DEFAULT_SETTINGS.debug,
     targetLanguage: normalizeLanguageCode(
       partial?.targetLanguage ?? DEFAULT_SETTINGS.targetLanguage,
     ),
-    googleApiKey: partial?.googleApiKey?.trim() ?? DEFAULT_SETTINGS.googleApiKey,
     llm: {
       ...DEFAULT_SETTINGS.llm,
       ...partial?.llm,
@@ -118,61 +126,56 @@ export function createOriginPattern(baseUrl: string): string | null {
 export function isWikipediaArticle(url: string): boolean {
   try {
     const parsed = new URL(url);
+    if (!parsed.hostname.endsWith('.wikipedia.org')) {
+      return false;
+    }
+
+    if (parsed.pathname.startsWith('/wiki/')) {
+      return true;
+    }
+
     return (
-      parsed.hostname.endsWith('.wikipedia.org') &&
-      parsed.pathname.startsWith('/wiki/')
+      parsed.hostname === 'zh.wikipedia.org' &&
+      /^\/zh(?:-[a-z]+)?\/[^/?#]+$/i.test(parsed.pathname)
     );
   } catch {
     return false;
   }
 }
 
-export function sameBaseLanguage(
-  first: string | undefined,
-  second: string | undefined,
-): boolean {
-  return baseLanguage(first) === baseLanguage(second);
-}
-
-export function baseLanguage(value: string | undefined): string {
-  return value?.toLowerCase().split('-')[0] ?? '';
-}
-
 export function limitText(value: string, maxLength: number): string {
-  return value.length <= maxLength ? value : `${value.slice(0, maxLength)}...`;
+  const sanitized = stripUnpairedSurrogates(value);
+  const characters = Array.from(sanitized);
+  return characters.length <= maxLength
+    ? sanitized
+    : `${characters.slice(0, maxLength).join('')}...`;
+}
+
+export function stripUnpairedSurrogates(value: string): string {
+  let sanitized = '';
+
+  for (let index = 0; index < value.length; index += 1) {
+    const codeUnit = value.charCodeAt(index);
+
+    if (codeUnit >= 0xd800 && codeUnit <= 0xdbff) {
+      const nextCodeUnit = value.charCodeAt(index + 1);
+      if (nextCodeUnit >= 0xdc00 && nextCodeUnit <= 0xdfff) {
+        sanitized += value[index] + value[index + 1];
+        index += 1;
+      }
+      continue;
+    }
+
+    if (codeUnit >= 0xdc00 && codeUnit <= 0xdfff) {
+      continue;
+    }
+
+    sanitized += value[index];
+  }
+
+  return sanitized;
 }
 
 export function normalizeWhitespace(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
-}
-
-export function debugLog(
-  enabled: boolean | undefined,
-  scope: string,
-  message: string,
-  details?: unknown,
-): void {
-  if (!enabled) {
-    return;
-  }
-
-  if (details === undefined) {
-    console.log(`[immersive-translate][${scope}] ${message}`);
-    return;
-  }
-
-  console.log(`[immersive-translate][${scope}] ${message}`, details);
-}
-
-export function debugError(
-  enabled: boolean | undefined,
-  scope: string,
-  message: string,
-  error: unknown,
-): void {
-  console.error(`[immersive-translate][${scope}] ${message}`, error);
-
-  if (enabled) {
-    console.log(`[immersive-translate][${scope}] ${message}`, error);
-  }
 }

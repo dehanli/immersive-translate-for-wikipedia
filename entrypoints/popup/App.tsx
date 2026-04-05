@@ -1,129 +1,313 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   createOriginPattern,
   DEFAULT_SETTINGS,
   getSettings,
-  normalizeBaseUrl,
-  normalizeLanguageCode,
   saveSettings,
+  touchSettingsRevision,
   type ExtensionSettings,
 } from '@/lib/shared';
 import './App.css';
 
+const READY_STATUS = 'Changes apply immediately.';
+const TEXT_INPUT_SAVE_DELAY_MS = 500;
+
+type PermissionState = 'ready' | 'invalid-base-url' | 'missing-host-permission';
+type PendingSave = {
+  settings: ExtensionSettings;
+  requestPermission: boolean;
+};
+type SaveMode = 'immediate' | 'debounced';
+type StatusTone = 'ready' | 'pending' | 'warning';
+
 function App() {
   const [settings, setSettings] = useState<ExtensionSettings>(DEFAULT_SETTINGS);
   const [status, setStatus] = useState<string>('Loading settings...');
-  const [saving, setSaving] = useState(false);
+  const [isReady, setIsReady] = useState(false);
+  const isMountedRef = useRef(true);
+  const isSavingRef = useRef(false);
+  const pendingSaveRef = useRef<PendingSave | null>(null);
+  const scheduledSaveRef = useRef<PendingSave | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settingsRef = useRef(DEFAULT_SETTINGS);
+  const statusTone = getStatusTone(status);
 
   useEffect(() => {
+    isMountedRef.current = true;
     void loadSettings();
+
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+
+      scheduledSaveRef.current = null;
+      isMountedRef.current = false;
+    };
   }, []);
 
   async function loadSettings() {
-    const stored = await getSettings();
-    setSettings(stored);
-    setStatus('Wikipedia pages will update after you save.');
+    try {
+      const stored = await getSettings();
+      if (!isMountedRef.current) {
+        return;
+      }
+
+      settingsRef.current = stored;
+      setSettings(stored);
+      setIsReady(true);
+      setStatus(READY_STATUS);
+    } catch (error) {
+      if (!isMountedRef.current) {
+        return;
+      }
+
+      setStatus(
+        error instanceof Error ? error.message : 'Failed to load settings.',
+      );
+    }
   }
 
-  function updateRoot<K extends keyof ExtensionSettings>(
-    key: K,
-    value: ExtensionSettings[K],
+  function updateSettings(
+    updater: (current: ExtensionSettings) => ExtensionSettings,
+    requestPermission = false,
+    saveMode: SaveMode = 'immediate',
   ) {
-    setSettings((current) => ({
+    const nextSettings = updater(settingsRef.current);
+    settingsRef.current = nextSettings;
+    setSettings(nextSettings);
+
+    if (!isReady) {
+      return;
+    }
+
+    setStatus('Saving changes...');
+    if (saveMode === 'debounced') {
+      scheduleSave(nextSettings, requestPermission);
+      return;
+    }
+
+    flushScheduledSave();
+    queueSave(nextSettings, requestPermission);
+  }
+
+  function updateRoot<K extends keyof ExtensionSettings>(key: K, value: ExtensionSettings[K]) {
+    updateSettings((current) => ({
       ...current,
       [key]: value,
-    }));
+    }), false, key === 'enabled' ? 'immediate' : 'debounced');
   }
 
-  function updateLlm<K extends keyof ExtensionSettings['llm']>(
-    key: K,
-    value: ExtensionSettings['llm'][K],
-  ) {
-    setSettings((current) => ({
-      ...current,
-      llm: {
-        ...current.llm,
-        [key]: value,
-      },
-    }));
+  function updateLlm<K extends keyof ExtensionSettings['llm']>(key: K, value: ExtensionSettings['llm'][K]) {
+    updateSettings(
+      (current) => ({
+        ...current,
+        llm: {
+          ...current.llm,
+          [key]: value,
+        },
+      }),
+      key === 'baseUrl' || key === 'apiKey',
+      'debounced',
+    );
   }
 
-  async function handleSave() {
-    setSaving(true);
-    setStatus('Saving settings...');
+  function scheduleSave(nextSettings: ExtensionSettings, requestPermission: boolean) {
+    scheduledSaveRef.current = {
+      settings: nextSettings,
+      requestPermission:
+        requestPermission || scheduledSaveRef.current?.requestPermission || false,
+    };
+
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+    }
+
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      const scheduledSave = scheduledSaveRef.current;
+      scheduledSaveRef.current = null;
+      if (!scheduledSave) {
+        return;
+      }
+
+      queueSave(scheduledSave.settings, scheduledSave.requestPermission);
+    }, TEXT_INPUT_SAVE_DELAY_MS);
+  }
+
+  function flushScheduledSave() {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+
+    const scheduledSave = scheduledSaveRef.current;
+    scheduledSaveRef.current = null;
+    if (!scheduledSave) {
+      return;
+    }
+
+    queueSave(scheduledSave.settings, scheduledSave.requestPermission);
+  }
+
+  function queueSave(nextSettings: ExtensionSettings, requestPermission: boolean) {
+    pendingSaveRef.current = {
+      settings: nextSettings,
+      requestPermission:
+        requestPermission || pendingSaveRef.current?.requestPermission || false,
+    };
+
+    if (isSavingRef.current) {
+      return;
+    }
+
+    void flushSaveQueue();
+  }
+
+  async function flushSaveQueue() {
+    if (isSavingRef.current) {
+      return;
+    }
+
+    isSavingRef.current = true;
 
     try {
-      const nextSettings: ExtensionSettings = {
-        ...settings,
-        targetLanguage: normalizeLanguageCode(settings.targetLanguage),
-        llm: {
-          ...settings.llm,
-          baseUrl: normalizeBaseUrl(settings.llm.baseUrl),
-        },
-      };
+      while (pendingSaveRef.current) {
+        const nextSettings = pendingSaveRef.current;
+        pendingSaveRef.current = null;
+        const nextStatus = await persistSettings(
+          nextSettings.settings,
+          nextSettings.requestPermission,
+        );
 
-      const originPattern = createOriginPattern(nextSettings.llm.baseUrl);
-      if (nextSettings.llm.apiKey && !originPattern) {
-        throw new Error('Enter a valid LLM base URL before saving.');
-      }
+        if (!isMountedRef.current) {
+          return;
+        }
 
-      if (nextSettings.llm.apiKey && originPattern) {
-        const hasPermission = await browser.permissions.contains({
-          origins: [originPattern],
-        });
-
-        if (!hasPermission) {
-          const granted = await browser.permissions.request({
-            origins: [originPattern],
-          });
-
-          if (!granted) {
-            throw new Error(
-              `Chrome needs host permission for ${originPattern} before it can call your LLM endpoint.`,
-            );
-          }
+        if (!pendingSaveRef.current) {
+          setStatus(nextStatus);
         }
       }
-
-      await saveSettings(nextSettings);
-      setSettings(nextSettings);
-      setStatus('Saved. Open Wikipedia and the visible paragraphs will update immediately.');
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Failed to save settings.');
+      if (isMountedRef.current) {
+        setStatus(error instanceof Error ? error.message : 'Failed to save settings.');
+      }
     } finally {
-      setSaving(false);
+      isSavingRef.current = false;
+
+      if (pendingSaveRef.current) {
+        void flushSaveQueue();
+      }
     }
+  }
+
+  async function persistSettings(
+    nextSettings: ExtensionSettings,
+    requestPermission: boolean,
+  ): Promise<string> {
+    await saveSettings(nextSettings);
+    const permissionState = requestPermission
+      ? await ensureHostPermission(nextSettings)
+      : await inspectHostPermission(nextSettings);
+    return buildStatusMessage(nextSettings.llm.baseUrl, permissionState);
+  }
+
+  async function inspectHostPermission(
+    nextSettings: ExtensionSettings,
+  ): Promise<PermissionState> {
+    if (!nextSettings.llm.apiKey.trim()) {
+      return 'ready';
+    }
+
+    const originPattern = createOriginPattern(nextSettings.llm.baseUrl);
+    if (!originPattern) {
+      return 'invalid-base-url';
+    }
+
+    const hasPermission = await browser.permissions.contains({
+      origins: [originPattern],
+    });
+    if (hasPermission) {
+      return 'ready';
+    }
+
+    return 'missing-host-permission';
+  }
+
+  async function ensureHostPermission(
+    nextSettings: ExtensionSettings,
+  ): Promise<PermissionState> {
+    const permissionState = await inspectHostPermission(nextSettings);
+    if (permissionState !== 'missing-host-permission') {
+      return permissionState;
+    }
+
+    const originPattern = createOriginPattern(nextSettings.llm.baseUrl);
+    if (!originPattern) {
+      return 'invalid-base-url';
+    }
+
+    const granted = await browser.permissions.request({
+      origins: [originPattern],
+    });
+
+    if (granted) {
+      await touchSettingsRevision();
+    }
+
+    return granted ? 'ready' : 'missing-host-permission';
+  }
+
+  function buildStatusMessage(baseUrl: string, permissionState: PermissionState): string {
+    if (permissionState === 'invalid-base-url') {
+      return 'Changes saved. Enter a valid LLM base URL to enable translation.';
+    }
+
+    if (permissionState === 'missing-host-permission') {
+      const originPattern = createOriginPattern(baseUrl);
+      return originPattern
+        ? `Changes saved. Chrome still needs host permission for ${originPattern} before it can call your LLM endpoint.`
+        : READY_STATUS;
+    }
+
+    return READY_STATUS;
   }
 
   return (
     <main className="app-shell">
-      <section className="hero">
-        <p className="eyebrow">Chrome prototype</p>
-        <h1>Immersive Translate</h1>
-        <p className="hero-copy">
-          Translates approved Wikipedia paragraphs under the original text.
-          Translation is always handled by your OpenAI-compatible LLM endpoint.
-          A Google API key is optional and only used for page-language detection.
-        </p>
-      </section>
+      <header className="app-header">
+        <div className="app-title-row">
+          <div className="app-title-copy">
+            <h1>Immersive Translate</h1>
+            <p>
+              Turn supported Wikipedia pages into a cleaner bilingual view powered
+              by your OpenAI-compatible LLM endpoint.
+            </p>
+          </div>
+        </div>
+      </header>
 
-      <section className="panel">
-        <label className="toggle-row">
-          <span>Enable translation</span>
-          <input
-            type="checkbox"
-            checked={settings.enabled}
-            onChange={(event) => updateRoot('enabled', event.target.checked)}
-          />
-        </label>
+      <section className="panel panel--primary">
+        <label className="setting-row setting-row--featured">
+          <div className="setting-copy">
+            <span className="setting-title">Enable translation</span>
+            <small>
+              Show translated paragraphs directly under the original text.
+            </small>
+          </div>
 
-        <label className="toggle-row">
-          <span>Debug logging</span>
-          <input
-            type="checkbox"
-            checked={settings.debug}
-            onChange={(event) => updateRoot('debug', event.target.checked)}
-          />
+          <span className="switch">
+            <input
+              className="switch-input"
+              type="checkbox"
+              checked={settings.enabled}
+              onChange={(event) => updateRoot('enabled', event.target.checked)}
+            />
+            <span className="switch-track" aria-hidden="true">
+              <span className="switch-thumb" />
+            </span>
+          </span>
         </label>
 
         <label className="field">
@@ -131,6 +315,7 @@ function App() {
           <input
             value={settings.targetLanguage}
             onChange={(event) => updateRoot('targetLanguage', event.target.value)}
+            onBlur={flushScheduledSave}
             placeholder="en or zh-CN"
           />
           <small>Use standard language codes like `en`, `zh-CN`, or `ja`.</small>
@@ -138,29 +323,17 @@ function App() {
       </section>
 
       <section className="panel">
-        <h2>Optional language detection</h2>
-        <label className="field">
-          <span>Google API key</span>
-          <input
-            type="password"
-            value={settings.googleApiKey}
-            onChange={(event) => updateRoot('googleApiKey', event.target.value)}
-            placeholder="Optional: page language detection"
-          />
-          <small>
-            This is only used to detect the page language so the extension can skip
-            translation when the article already matches your target language.
-          </small>
-        </label>
-      </section>
+        <div className="panel-head">
+          <h2>LLM Endpoint</h2>
+          <p>Use any OpenAI-compatible `/chat/completions` provider.</p>
+        </div>
 
-      <section className="panel">
-        <h2>LLM Endpoint</h2>
         <label className="field">
           <span>Base URL</span>
           <input
             value={settings.llm.baseUrl}
             onChange={(event) => updateLlm('baseUrl', event.target.value)}
+            onBlur={flushScheduledSave}
             placeholder="https://api.openai.com/v1"
           />
           <small>
@@ -173,6 +346,7 @@ function App() {
           <input
             value={settings.llm.model}
             onChange={(event) => updateLlm('model', event.target.value)}
+            onBlur={flushScheduledSave}
             placeholder="gpt-4.1-mini"
           />
         </label>
@@ -183,22 +357,29 @@ function App() {
             type="password"
             value={settings.llm.apiKey}
             onChange={(event) => updateLlm('apiKey', event.target.value)}
+            onBlur={flushScheduledSave}
             placeholder="Required for translation"
           />
         </label>
       </section>
 
-      <section className="panel compact">
-        <p className="site-note">
-          Approved sites for this prototype: <strong>Wikipedia article pages only</strong>.
-        </p>
-        <p className="status">{status}</p>
-        <button onClick={() => void handleSave()} disabled={saving}>
-          {saving ? 'Saving...' : 'Save settings'}
-        </button>
-      </section>
+      <p className={`app-status app-status--${statusTone}`} aria-live="polite">
+        {status}
+      </p>
     </main>
   );
+}
+
+function getStatusTone(status: string): StatusTone {
+  if (status === READY_STATUS) {
+    return 'ready';
+  }
+
+  if (status === 'Loading settings...' || status === 'Saving changes...') {
+    return 'pending';
+  }
+
+  return 'warning';
 }
 
 export default App;

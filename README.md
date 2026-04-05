@@ -12,18 +12,20 @@ For now: Wikipedia articles only.
 npm install
 ```
 
-2. Start the WXT development build:
+2. Build the extension:
 
 ```bash
-npm run dev
+npm run build
 ```
 
-3. In Chrome, click **Load unpacked**, and select `.output/chrome-mv3`.
+3. In Chrome, open `chrome://extensions`, enable Developer mode, and load the unpacked extension from `.output/chrome-mv3/`.
 4. Open the extension popup and fill in:
    - target language
    - LLM base URL (OpenAI Compatible)
    - model name
    - LLM API key
+
+Run `npm run build` again after code changes, then reload the unpacked extension in Chrome.
 
 ## Context-aware Translation
 

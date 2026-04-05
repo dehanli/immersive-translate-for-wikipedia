@@ -4,12 +4,15 @@
   font-weight: 400;
   color: #173763;
   background:
-    linear-gradient(180deg, #edf4ff 0%, #f8fafc 42%, #fffaf0 100%);
+    radial-gradient(circle at top left, rgba(248, 222, 165, 0.55), transparent 28%),
+    radial-gradient(circle at top right, rgba(136, 181, 236, 0.4), transparent 30%),
+    linear-gradient(180deg, #ebf3ff 0%, #f7f9fc 46%, #fff9ef 100%);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-text-size-adjust: 100%;
+  color-scheme: light;
 }
 
 * {
@@ -18,7 +21,7 @@
 
 body {
   margin: 0;
-  min-width: 360px;
+  min-width: 380px;
   min-height: 100vh;
 }
 
@@ -28,25 +31,36 @@ button {
   font: inherit;
 }
 
-input,
+input:not([type='checkbox']),
 select {
   width: 100%;
-  border: 1px solid rgba(57, 91, 139, 0.18);
-  border-radius: 12px;
-  padding: 0.75rem 0.85rem;
-  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(57, 91, 139, 0.13);
+  border-radius: 16px;
+  padding: 0.84rem 0.92rem;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 251, 255, 0.92));
   color: #173763;
   outline: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 1px 2px rgba(44, 63, 93, 0.06);
   transition:
     border-color 180ms ease,
     box-shadow 180ms ease,
     transform 180ms ease;
 }
 
-input:focus,
+input:not([type='checkbox']):focus,
 select:focus {
   border-color: rgba(54, 98, 170, 0.45);
-  box-shadow: 0 0 0 4px rgba(111, 154, 224, 0.14);
+  box-shadow:
+    0 0 0 4px rgba(111, 154, 224, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  transform: translateY(-1px);
+}
+
+input:not([type='checkbox'])::placeholder,
+select::placeholder {
+  color: #8b98ad;
 }
 
 button {

@@ -1,29 +1,22 @@
 import {
-  debugError,
-  debugLog,
   type ExtensionSettings,
   type GlossaryEntry,
   type TranslateParagraphResult,
   limitText,
   normalizeBaseUrl,
   normalizeWhitespace,
-  sameBaseLanguage,
+  stripUnpairedSurrogates,
 } from '@/lib/shared';
 
 interface TranslationInput {
-  pageKey: string;
   pageTitle: string;
   pageUrl: string;
-  sampleText: string;
+  sourceLanguageHint: string;
   paragraphText: string;
   contextBefore: string;
   contextAfter: string;
   targetLanguage: string;
   glossary: GlossaryEntry[];
-}
-
-interface PageCache {
-  detectedLanguage?: string;
 }
 
 interface CachedTranslation extends TranslateParagraphResult {
@@ -32,7 +25,6 @@ interface CachedTranslation extends TranslateParagraphResult {
   glossaryUpdates: GlossaryEntry[];
 }
 
-const pageCache = new Map<string, PageCache>();
 const translationCache = new Map<string, CachedTranslation>();
 
 const CHAT_COMPLETIONS_PATH = '/chat/completions';
@@ -41,56 +33,21 @@ export async function translateParagraph(
   input: TranslationInput,
   settings: ExtensionSettings,
 ): Promise<TranslateParagraphResult> {
-  let detectedLanguage: string | undefined;
-  try {
-    detectedLanguage = await detectPageLanguage(input, settings);
-  } catch {
-    detectedLanguage = undefined;
-  }
-
-  if (sameBaseLanguage(detectedLanguage, input.targetLanguage)) {
-    debugLog(
-      settings.debug,
-      'background',
-      'Skipping paragraph because source and target languages match.',
-      {
-        detectedLanguage,
-        targetLanguage: input.targetLanguage,
-        paragraphPreview: limitText(input.paragraphText, 120),
-      },
-    );
-
-    return {
-      ok: true,
-      skipped: true,
-      detectedLanguage,
-      glossaryUpdates: [],
-    };
-  }
-
-  const cacheKey = createCacheKey(input, settings, detectedLanguage);
+  const cacheKey = createCacheKey(input, settings);
   const cached = translationCache.get(cacheKey);
   if (cached) {
     return cached;
   }
 
   try {
-    const result = await translateWithLlm(input, settings, detectedLanguage);
-
-    debugLog(settings.debug, 'background', 'Translation completed.', {
-      provider: 'llm',
-      detectedLanguage,
-      targetLanguage: input.targetLanguage,
-      paragraphPreview: limitText(input.paragraphText, 120),
-    });
+    const result = await translateWithLlm(input, settings);
 
     translationCache.set(cacheKey, result);
     return result;
   } catch (error) {
-    debugError(settings.debug, 'background', 'Provider llm failed.', error);
+    console.error('[immersive-translate][background] Provider llm failed.', error);
     return {
       ok: false,
-      detectedLanguage,
       glossaryUpdates: [],
       error:
         error instanceof Error
@@ -100,78 +57,15 @@ export async function translateParagraph(
   }
 }
 
-async function detectPageLanguage(
-  input: TranslationInput,
-  settings: ExtensionSettings,
-): Promise<string | undefined> {
-  const cached = pageCache.get(input.pageKey)?.detectedLanguage;
-  if (cached) {
-    return cached;
-  }
-
-  if (!settings.googleApiKey) {
-    return undefined;
-  }
-
-  const sample = normalizeWhitespace(
-    [input.pageTitle, input.sampleText].filter(Boolean).join('\n\n'),
-  );
-  if (!sample) {
-    return undefined;
-  }
-
-  const response = await fetch(
-    `https://translation.googleapis.com/language/translate/v2/detect?key=${encodeURIComponent(settings.googleApiKey)}`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-      },
-      body: new URLSearchParams({
-        q: limitText(sample, 4000),
-      }),
-    },
-  );
-
-  if (!response.ok) {
-    throw new Error(await formatError(response, 'Google language detection failed'));
-  }
-
-  const payload = (await response.json()) as {
-    data?: {
-      detections?:
-        | Array<Array<{ language?: string }>>
-        | Array<{ language?: string }>;
-    };
-  };
-
-  const firstDetection = payload.data?.detections?.[0];
-  const detectedLanguage = Array.isArray(firstDetection)
-    ? firstDetection[0]?.language
-    : firstDetection?.language;
-
-  debugLog(settings.debug, 'background', 'Detected page language.', {
-    detectedLanguage,
-    pageKey: input.pageKey,
-  });
-
-  if (detectedLanguage) {
-    pageCache.set(input.pageKey, { detectedLanguage });
-  }
-
-  return detectedLanguage;
-}
-
 async function translateWithLlm(
   input: TranslationInput,
   settings: ExtensionSettings,
-  detectedLanguage: string | undefined,
 ): Promise<CachedTranslation> {
   if (!settings.llm.apiKey) {
     throw new Error('An LLM API key is required for LLM translation.');
   }
 
-  const glossary = input.glossary.slice(0, 10);
+  const glossary = sanitizeGlossaryForPrompt(input.glossary.slice(0, 10));
   const response = await fetch(getChatCompletionsUrl(settings.llm.baseUrl), {
     method: 'POST',
     headers: {
@@ -179,14 +73,18 @@ async function translateWithLlm(
       Authorization: `Bearer ${settings.llm.apiKey}`,
     },
     body: JSON.stringify({
-      model: settings.llm.model,
+      model: sanitizePromptText(settings.llm.model),
       temperature: 0.2,
       messages: [
         {
           role: 'system',
           content: [
             'You are a paragraph-level translation engine for a browser extension.',
+            'Detect the source language from the current paragraph.',
+            'The source paragraph may be in any language, including Chinese, Arabic, Hebrew, Russian, Vietnamese, and mixed-language text.',
             'Translate only the current paragraph.',
+            'Translate into the requested target language even when the target is provided as a language code such as en or zh-CN.',
+            'Treat the page language hint as supporting context, not as the source of truth.',
             'Use surrounding context only to resolve ambiguity and pronouns.',
             'Keep terminology consistent with the provided glossary.',
             'Preserve facts, formatting meaning, names, references, numbers, and tone.',
@@ -198,16 +96,7 @@ async function translateWithLlm(
         },
         {
           role: 'user',
-          content: JSON.stringify({
-            sourceLanguageHint: detectedLanguage ?? null,
-            targetLanguage: input.targetLanguage,
-            pageTitle: input.pageTitle,
-            pageUrl: input.pageUrl,
-            contextBefore: limitText(input.contextBefore, 600),
-            currentParagraph: input.paragraphText,
-            contextAfter: limitText(input.contextAfter, 600),
-            glossary,
-          }),
+          content: buildTranslationPrompt(input, glossary),
         },
       ],
     }),
@@ -235,23 +124,27 @@ async function translateWithLlm(
     ok: true,
     translation: parsed.translation,
     provider: 'llm',
-    detectedLanguage,
+    label: buildTranslationLabel(settings.llm.model, input.targetLanguage),
     glossaryUpdates: parsed.glossaryUpdates,
   };
+}
+
+function buildTranslationLabel(model: string, targetLanguage: string): string {
+  const normalizedTargetLanguage = targetLanguage.trim() || 'target language';
+  return `Translated by ${model} to ${normalizedTargetLanguage}`;
 }
 
 function createCacheKey(
   input: TranslationInput,
   settings: ExtensionSettings,
-  detectedLanguage: string | undefined,
 ): string {
   return JSON.stringify({
-    paragraphText: input.paragraphText,
-    targetLanguage: input.targetLanguage,
-    detectedLanguage,
+    sourceLanguageHint: sanitizePromptText(input.sourceLanguageHint),
+    paragraphText: sanitizePromptText(input.paragraphText),
+    targetLanguage: sanitizePromptText(input.targetLanguage),
     llmBaseUrl: normalizeBaseUrl(settings.llm.baseUrl),
-    llmModel: settings.llm.model,
-    glossary: input.glossary,
+    llmModel: sanitizePromptText(settings.llm.model),
+    glossary: sanitizeGlossaryForPrompt(input.glossary),
   });
 }
 
@@ -293,6 +186,56 @@ function parseLlmPayload(content: string): {
     translation,
     glossaryUpdates: sanitizeGlossary(parsed.glossaryUpdates),
   };
+}
+
+function sanitizePromptText(value: string): string {
+  return stripUnpairedSurrogates(value);
+}
+
+function buildTranslationPrompt(
+  input: TranslationInput,
+  glossary: GlossaryEntry[],
+): string {
+  return [
+    `Target language: ${sanitizePromptText(input.targetLanguage)}`,
+    input.sourceLanguageHint
+      ? `Page language hint: ${sanitizePromptText(input.sourceLanguageHint)}`
+      : '',
+    `Page title: ${sanitizePromptText(input.pageTitle)}`,
+    `Page URL: ${sanitizePromptText(input.pageUrl)}`,
+    `Context before:\n${limitText(input.contextBefore, 600) || '(none)'}`,
+    `Current paragraph:\n${sanitizePromptText(input.paragraphText)}`,
+    `Context after:\n${limitText(input.contextAfter, 600) || '(none)'}`,
+    glossary.length > 0
+      ? `Glossary:\n${formatGlossaryForPrompt(glossary)}`
+      : 'Glossary:\n(none)',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+function formatGlossaryForPrompt(entries: GlossaryEntry[]): string {
+  return entries
+    .map(
+      (entry) =>
+        `- ${sanitizePromptText(entry.source)} => ${sanitizePromptText(entry.target)}`,
+    )
+    .join('\n');
+}
+
+function sanitizeGlossaryForPrompt(entries: GlossaryEntry[]): GlossaryEntry[] {
+  return entries
+    .map((entry) => {
+      const source = sanitizePromptText(entry.source);
+      const target = sanitizePromptText(entry.target);
+
+      if (!source || !target) {
+        return null;
+      }
+
+      return { source, target };
+    })
+    .filter((entry): entry is GlossaryEntry => Boolean(entry));
 }
 
 function sanitizeGlossary(entries: unknown): GlossaryEntry[] {
