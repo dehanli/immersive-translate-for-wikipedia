@@ -1,0 +1,79 @@
+:root {
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+  color: #173763;
+  background:
+    linear-gradient(180deg, #edf4ff 0%, #f8fafc 42%, #fffaf0 100%);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 360px;
+  min-height: 100vh;
+}
+
+input,
+select,
+button {
+  font: inherit;
+}
+
+input,
+select {
+  width: 100%;
+  border: 1px solid rgba(57, 91, 139, 0.18);
+  border-radius: 12px;
+  padding: 0.75rem 0.85rem;
+  background: rgba(255, 255, 255, 0.94);
+  color: #173763;
+  outline: none;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+input:focus,
+select:focus {
+  border-color: rgba(54, 98, 170, 0.45);
+  box-shadow: 0 0 0 4px rgba(111, 154, 224, 0.14);
+}
+
+button {
+  width: 100%;
+  border: none;
+  border-radius: 999px;
+  padding: 0.82rem 1rem;
+  font-weight: 700;
+  color: #f8fbff;
+  background: linear-gradient(135deg, #173763, #356fb1);
+  cursor: pointer;
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease,
+    opacity 180ms ease;
+  box-shadow: 0 14px 28px rgba(28, 67, 120, 0.22);
+}
+
+button:hover {
+  transform: translateY(-1px);
+}
+
+button:disabled {
+  opacity: 0.68;
+  cursor: wait;
+}
+
+strong {
+  color: #173763;
+}

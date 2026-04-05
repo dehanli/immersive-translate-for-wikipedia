@@ -1,0 +1,99 @@
+#root {
+  width: 100%;
+}
+
+.app-shell {
+  width: 360px;
+  min-height: 100vh;
+  padding: 18px;
+  box-sizing: border-box;
+}
+
+.hero {
+  padding: 18px;
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at top left, rgba(255, 246, 211, 0.9), transparent 45%),
+    linear-gradient(135deg, #173763, #2d5f8c 58%, #8fb3d9);
+  color: #f8fbff;
+  box-shadow: 0 18px 45px rgba(19, 46, 86, 0.28);
+}
+
+.eyebrow {
+  margin: 0 0 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(248, 251, 255, 0.7);
+}
+
+.hero h1 {
+  margin: 0;
+  font-size: 1.7rem;
+  line-height: 1.05;
+}
+
+.hero-copy {
+  margin: 12px 0 0;
+  font-size: 0.94rem;
+  color: rgba(248, 251, 255, 0.9);
+}
+
+.panel {
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px solid rgba(23, 55, 99, 0.1);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: 0 12px 28px rgba(33, 50, 89, 0.08);
+  backdrop-filter: blur(12px);
+}
+
+.panel h2 {
+  margin: 0 0 14px;
+  font-size: 1rem;
+  color: #173763;
+}
+
+.panel.compact {
+  padding-bottom: 18px;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 600;
+  color: #173763;
+}
+
+.field {
+  display: block;
+  margin-top: 14px;
+}
+
+.field span {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #1f3555;
+}
+
+.field small {
+  display: block;
+  margin-top: 7px;
+  color: #61718b;
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.site-note,
+.status {
+  margin: 0 0 12px;
+  color: #334966;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
