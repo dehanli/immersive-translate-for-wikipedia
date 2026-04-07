@@ -4,6 +4,10 @@ Chrome extension that injects LLM translation (BYOK OpenAI Compatible) directly 
 
 For now: Wikipedia articles only.
 
+## What It Looks Like
+
+![Wikipedia translation demo](./image.png)
+
 ## Usage
 
 1. Install dependencies:
